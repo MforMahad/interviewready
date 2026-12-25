@@ -36,7 +36,7 @@ export const db = {
     }),
 
   claimAnswer: (interview: string, device: string, question: number) =>
-    rpc<"ok" | "done" | "busy" | "expired" | "not_found">("claim_answer", {
+    rpc<"ok" | "done" | "busy" | "expired" | "not_found" | "unclear_limit">("claim_answer", {
       p_interview: interview,
       p_device: device,
       p_question: question,
@@ -58,11 +58,26 @@ export const db = {
       p_cost: cost,
     }),
 
+  /** Records the cost of an unusable recording and lets the user try again. */
+  markUnclear: (interview: string, question: number, seconds: number, cost: number) =>
+    rpc<void>("mark_unclear", {
+      p_interview: interview,
+      p_question: question,
+      p_audio_seconds: seconds,
+      p_cost: cost,
+    }),
+  skipAnswer: (interview: string, device: string, question: number) =>
+    rpc<"ok" | "ended" | "expired" | "not_found">("skip_answer", {
+      p_interview: interview,
+      p_device: device,
+      p_question: question,
+    }),
+
   claimScoring: (interview: string, device: string) =>
     rpc<
       | { state: "ok"; answers: string[] }
       | { state: "finished"; result: InterviewResult | null }
-      | { state: "busy" | "incomplete" | "expired" | "not_found" | "failed" }
+      | { state: "busy" | "incomplete" | "expired" | "not_found" | "failed" | "unclear" }
     >("claim_scoring", { p_interview: interview, p_device: device }),
   releaseScoring: (interview: string) =>
     rpc<void>("release_scoring", { p_interview: interview }),

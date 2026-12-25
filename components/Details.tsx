@@ -8,7 +8,7 @@ export function Details({ interview }: { interview: Interview }) {
   const [code, setCode] = useState("");
   const [consent, setConsent] = useState(false);
   return (
-    <div className="space-y-6">
+    <div className="screen-card details-screen space-y-6">
       <form
         className="space-y-5"
         onSubmit={(event) => {
@@ -16,9 +16,11 @@ export function Details({ interview }: { interview: Interview }) {
           void interview.begin(code, consent);
         }}
       >
-        <h1 className="text-2xl font-bold">Shuru karne se pehle</h1>
+        <span className="eyebrow">CALL SETUP</span>
+        <h1 className="screen-heading">Before we start.</h1>
+        <p className="muted">Enter your first name to begin.</p>
         <label className="block space-y-1">
-          <span className="font-semibold">Pehla naam</span>
+          <span className="font-semibold">First name</span>
           <input
             required
             maxLength={40}
@@ -29,7 +31,7 @@ export function Details({ interview }: { interview: Interview }) {
           />
         </label>
         <label className="block space-y-1">
-          <span className="font-semibold">Access code (agar aap ke paas hai)</span>
+          <span className="font-semibold">Access code (optional)</span>
           <input
             maxLength={40}
             autoComplete="off"
@@ -50,8 +52,11 @@ export function Details({ interview }: { interview: Interview }) {
           <span className="text-sm">{CONSENT_TEXT}</span>
         </label>
         <ErrorText code={interview.errorCode} />
-        <Button type="submit" disabled={interview.sending || interview.retryInSeconds > 0}>
-          {interview.sending ? "Thora intezar..." : "Interview shuru karein"}
+        <Button
+          type="submit"
+          disabled={interview.sending || interview.retryInSeconds > 0}
+        >
+          {interview.sending ? "Starting..." : "Start interview"}
         </Button>
       </form>
       {interview.showOffer && <Offer interview={interview} />}

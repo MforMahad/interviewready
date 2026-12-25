@@ -4,7 +4,7 @@
  * private mode the recording still lives in memory.
  */
 const STORE = "recordings";
-type Saved = { bytes: ArrayBuffer; type: string };
+type Saved = { bytes: ArrayBuffer; type: string; level: number | null };
 
 const keyFor = (interviewId: string, question: number) => `${interviewId}:${question}`;
 
@@ -36,15 +36,17 @@ async function run<T>(
 
 export const recordings = {
   // Stored as bytes: older iPhones lose Blobs kept in IndexedDB.
-  async save(interviewId: string, question: number, audio: Blob) {
-    const saved: Saved = { bytes: await audio.arrayBuffer(), type: audio.type };
+  async save(interviewId: string, question: number, audio: Blob, level: number | null) {
+    const saved: Saved = { bytes: await audio.arrayBuffer(), type: audio.type, level };
     await run("readwrite", (store) => store.put(saved, keyFor(interviewId, question)));
   },
-  async load(interviewId: string, question: number): Promise<Blob | null> {
+  async load(interviewId: string, question: number) {
     const saved = await run<Saved | undefined>("readonly", (store) =>
       store.get(keyFor(interviewId, question)),
     );
-    return saved ? new Blob([saved.bytes], { type: saved.type }) : null;
+    return saved
+      ? { audio: new Blob([saved.bytes], { type: saved.type }), level: saved.level ?? null }
+      : null;
   },
   remove: (interviewId: string, question: number) =>
     run("readwrite", (store) => store.delete(keyFor(interviewId, question))),

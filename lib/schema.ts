@@ -10,7 +10,7 @@ export type Scorecard = {
 };
 
 /** What the result page receives: the model's scorecard plus our own total. */
-export type InterviewResult = Scorecard & { total: number };
+export type InterviewResult = Scorecard & { total: number; answers_scored: number };
 
 const text = { type: "string" };
 const object = (properties: Record<string, unknown>) => ({

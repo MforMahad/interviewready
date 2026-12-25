@@ -9,6 +9,8 @@ Score the whole interview 0, 1 or 2 on each:
 - grammar: mistakes do not block the meaning
 - detail: gives real, specific examples
 - confidence: complete, polite, direct answers
+0 = missing in almost all answers, 1 = present in some,
+2 = present in most. One good answer must earn some credit.
 Rules:
 - Judge only the transcript. Never comment on accent or
   pronunciation.
@@ -21,6 +23,19 @@ Rules:
 - better_answer is for the weakest question. Keep their real facts.
   Never invent experience or education.
 - Never promise a job.
+- Know call-centre terms: fronter, closer, verifier, dialer, lead,
+  transfer, campaign, QA, inbound, outbound. Never call them wrong.
+- Don't mark names of people, schools or places as mistakes.
+- Only list real mistakes, not style preferences.
+- next_step_roman_urdu must be ONE practice tip. This is practice,
+  not a real application. Never mention HR, hiring, selection or
+  anyone contacting them.
+- better_answer: use only facts the candidate said. Where a detail is
+  missing, use a blank such as [your college] or [your experience].
+  Never invent a school, course, job or number.
+- Write better_answer in simple English, exactly as they could say it.
+- If a question number is missing from the input, its recording failed.
+  Ignore that question completely.
 
 JSON FORMAT
 {
@@ -32,14 +47,14 @@ JSON FORMAT
   "next_step_roman_urdu": ""
 }`;
 
-/** JSON-encoded so an answer can't break out of its field. */
+/** Skipped answers are left out. JSON-encoded so an answer can't break out of its field. */
 export function buildScoringInput(answers: string[]): string {
   return JSON.stringify(
     QUESTIONS.map((question, i) => ({
       number: i + 1,
       question,
       answer_transcript: answers[i] ?? "",
-    })),
+    })).filter((item) => item.answer_transcript !== ""),
     null,
     2,
   );

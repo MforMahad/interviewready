@@ -74,3 +74,39 @@ Keep the UI plain and clean. Codex will redesign it later. Keep all
 logic in hooks and lib, separate from the visual components. When
 everything works, run git init, confirm .env.local is ignored, and
 make the first commit.
+
+---
+
+FIXES AFTER THE FIRST REAL TEST
+
+1. Mic check before question 1: record 3 seconds, play it back, show
+   the volume, and ask "Can you hear yourself clearly?"
+2. After each answer, detect silence, very low volume or unreliable
+   transcription, using volume plus Whisper's confidence data
+   (no_speech_prob, avg_logprob). Don't score it. Say "We couldn't
+   hear you clearly. Please record again."
+3. Set transcription language to English. Reject text that clearly
+   isn't English instead of scoring it.
+4. If fewer than 4 answers are clear, give no score, don't use up
+   the free interview, and don't show the Rs 399 offer.
+5. Add to the scoring prompt:
+   - 0 = missing in almost all answers, 1 = present in some,
+     2 = present in most. One good answer must earn some credit.
+   - Know call-centre terms: fronter, closer, verifier, dialer, lead,
+     transfer, campaign, QA, inbound, outbound. Never call them wrong.
+   - Don't mark names of people, schools or places as mistakes.
+   - Only list real mistakes, not style preferences.
+   - next_step_roman_urdu must be ONE practice tip. This is practice,
+     not a real application. Never mention HR, hiring, selection or
+     anyone contacting them.
+6. In code, reject and retry any result that mentions HR or being
+   contacted. If it happens twice, use a safe default tip.
+7. Add tests for all of this.
+
+---
+
+BETTER ANSWER FIX
+
+- better_answer: use only facts the candidate said. Where a detail is
+  missing, use a blank such as [your college] or [your experience].
+  Never invent a school, course, job or number.

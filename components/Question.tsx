@@ -1,51 +1,94 @@
 import type { Interview } from "@/hooks/useInterview";
 import { Button, ErrorText } from "./ui";
+import { Waveform } from "./Waveform";
 
 export function Question({ interview }: { interview: Interview }) {
   const { recorder, audioUrl, errorCode, sending, retryInSeconds } = interview;
   const recording = recorder.status === "recording";
   return (
-    <div className="space-y-6">
-      <p className="text-sm text-gray-600">
-        Sawal {interview.question} / {interview.questionCount}
+    <div className="call-screen screen-card space-y-6">
+      <div className="call-topline">
+        <span className="eyebrow">PRACTICE CALL</span>
+        <span className={recording ? "recording-label" : "eyebrow"}>
+          {recording ? "Recording" : "Connected"}
+        </span>
+      </div>
+      <div className="question-progress">
+        {Array.from({ length: interview.questionCount }, (_, i) => (
+          <span key={i} className={i < interview.question ? "filled" : ""} />
+        ))}
+      </div>
+      <p className="eyebrow">
+        Question {interview.question} of {interview.questionCount}
       </p>
-      <h1 className="text-2xl font-bold" lang="en">
+      <h1 className="question-heading" lang="en">
         {interview.questionText}
       </h1>
+      <p className="muted">Take your time. This is practice.</p>
+      <Waveform analyser={recorder.analyser} />
+      <div className="call-timer" role="timer">
+        00:
+        {String(
+          recording ? recorder.secondsLeft : interview.maxSeconds,
+        ).padStart(2, "0")}
+        <span>{recording ? "SECONDS LEFT" : "SECONDS PER ANSWER"}</span>
+      </div>
 
       {recording ? (
         <>
-          <p className="text-lg font-semibold text-red-700" role="timer">
-            Recording... {recorder.secondsLeft} second baqi
-          </p>
-          <Button onClick={recorder.stop}>Stop</Button>
+          <div className="recording-controls">
+            <Button onClick={recorder.stop}>
+              <span className="stop-square" /> Stop recording
+            </Button>
+          </div>
         </>
       ) : (
         <>
-          {audioUrl && <audio controls playsInline className="w-full" src={audioUrl} />}
-          <ErrorText code={recorder.error ?? errorCode} />
-          {audioUrl && errorCode && <p>Aap ki recording is phone mein mehfooz hai.</p>}
           {audioUrl && (
+            <audio controls playsInline className="w-full" src={audioUrl} />
+          )}
+          <ErrorText code={recorder.error ?? errorCode} />
+          {interview.canSend && errorCode && (
+            <p>Your recording is safe on this phone.</p>
+          )}
+          {interview.canSend && (
             <Button
               onClick={interview.sendAnswer}
-              disabled={sending || retryInSeconds > 0 || recorder.status !== "idle"}
+              disabled={
+                sending || retryInSeconds > 0 || recorder.status !== "idle"
+              }
             >
               {sending
-                ? "Bhej rahe hain..."
+                ? "Uploading..."
                 : retryInSeconds > 0
-                  ? `Dobara koshish ${retryInSeconds} second mein`
+                  ? `Retry in ${retryInSeconds}s`
                   : errorCode
-                    ? "Dobara bhejein"
-                    : "Agla"}
+                    ? "Retry upload"
+                    : "Next question"}
             </Button>
           )}
-          <Button
-            variant={audioUrl ? "secondary" : "primary"}
-            onClick={recorder.start}
-            disabled={sending || recorder.status !== "idle"}
-          >
-            {audioUrl ? "Dobara record karein" : `Record karein (${interview.maxSeconds} second)`}
-          </Button>
+          {interview.canRecord && (
+            <Button
+              variant={interview.canSend ? "secondary" : "primary"}
+              onClick={recorder.start}
+              disabled={sending || recorder.status !== "idle"}
+            >
+              {recorder.status === "starting"
+                ? "Allow microphone access..."
+                : audioUrl
+                  ? "Record again"
+                  : "Start recording"}
+            </Button>
+          )}
+          {interview.canSkip && (
+            <Button
+              variant="secondary"
+              onClick={interview.skipQuestion}
+              disabled={sending || recorder.status !== "idle"}
+            >
+              Skip this question
+            </Button>
+          )}
         </>
       )}
     </div>

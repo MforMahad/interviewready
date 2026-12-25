@@ -1,19 +1,32 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api, ApiError } from "@/lib/api";
+import { SILENT_LEVEL, TRIES_BEFORE_SKIP } from "@/lib/clarity";
 import type { ErrorCode } from "@/lib/messages";
 import { MAX_SECONDS, QUESTIONS } from "@/lib/questions";
 import { recordings } from "@/lib/recordings";
 import type { InterviewResult } from "@/lib/schema";
-import { payLink, shareLink } from "@/lib/whatsapp";
+import { shareLink } from "@/lib/whatsapp";
+import { payLink } from "@/lib/contact";
+import { useAudio } from "./useAudio";
 import { useRecorder } from "./useRecorder";
 
-export type Step = "landing" | "details" | "question" | "scoring" | "result";
+export type Step =
+  | "landing"
+  | "details"
+  | "mic-check"
+  | "question"
+  | "scoring"
+  | "unclear"
+  | "result";
 
 const SAVED_RESULT = "interview-result";
 /** Errors where buying (or renewing) the plan is the useful next step. */
 const OFFER_ERRORS: ErrorCode[] = ["free_used", "code_expired"];
+
+/** The recording arrived but can't be used, so sending it again won't help. */
+const REJECTED: ErrorCode[] = ["unclear", "not_english", "unclear_limit"];
 
 /** The whole interview flow. Components only read this and call its actions. */
 export function useInterview() {
@@ -22,6 +35,8 @@ export function useInterview() {
   const [interviewId, setInterviewId] = useState("");
   const [question, setQuestion] = useState(1);
   const { audio, audioUrl, setAudio } = useAudio();
+  const [level, setLevel] = useState<number | null>(null);
+  const [failedTries, setFailedTries] = useState(0);
   const [result, setResult] = useState<InterviewResult | null>(null);
   const [sending, setSending] = useState(false);
   const [errorCode, setErrorCode] = useState<ErrorCode | null>(null);
@@ -37,7 +52,9 @@ export function useInterview() {
   useEffect(() => {
     const restore = () => {
       try {
-        const saved = JSON.parse(sessionStorage.getItem(SAVED_RESULT) ?? "null");
+        const saved = JSON.parse(
+          sessionStorage.getItem(SAVED_RESULT) ?? "null",
+        );
         if (!saved) return;
         setName(saved.name);
         setResult(saved.result);
@@ -50,10 +67,17 @@ export function useInterview() {
   const recorder = useRecorder(
     MAX_SECONDS,
     useCallback(
-      (recorded: Blob) => {
+      (recorded: Blob, measured: number | null) => {
         setAudio(recorded);
+        setLevel(measured);
+        if (measured !== null && measured < SILENT_LEVEL) {
+          setErrorCode("unclear");
+          setFailedTries((tries) => tries + 1);
+          void recordings.remove(interviewId, question);
+          return;
+        }
         setErrorCode(null);
-        void recordings.save(interviewId, question, recorded);
+        void recordings.save(interviewId, question, recorded, measured);
       },
       [interviewId, question, setAudio],
     ),
@@ -67,11 +91,21 @@ export function useInterview() {
     try {
       await action();
     } catch (error) {
-      const known = error instanceof ApiError ? error : new ApiError("server_error");
+      const known =
+        error instanceof ApiError ? error : new ApiError("server_error");
       setErrorCode(known.code);
       setRetryInSeconds(known.retryAfterSeconds);
       // Starting again continues the same interview with its saved answers.
       if (known.code === "expired") setStep("details");
+      if (REJECTED.includes(known.code)) {
+        setFailedTries((tries) => tries + 1);
+        void recordings.remove(interviewId, question);
+      }
+      if (known.code === "too_unclear") {
+        void recordings.clear();
+        setAudio(null);
+        setStep("unclear");
+      }
     } finally {
       setSending(false);
     }
@@ -82,17 +116,25 @@ export function useInterview() {
       setStep("scoring");
       const finished = await api.finish(id);
       try {
-        sessionStorage.setItem(SAVED_RESULT, JSON.stringify({ name, result: finished }));
+        sessionStorage.setItem(
+          SAVED_RESULT,
+          JSON.stringify({ name, result: finished }),
+        );
       } catch {}
       void recordings.clear();
       setResult(finished);
       setStep("result");
       return;
     }
-    setAudio(await recordings.load(id, next));
+    const saved = await recordings.load(id, next);
+    setAudio(saved?.audio ?? null);
+    setLevel(saved?.level ?? null);
+    setFailedTries(0);
     setQuestion(next);
     setStep("question");
   }
+
+  const rejected = errorCode !== null && REJECTED.includes(errorCode);
 
   return {
     step,
@@ -107,9 +149,15 @@ export function useInterview() {
     result,
     sending,
     errorCode,
+    /** False once this recording was refused: only a new one can be sent. */
+    canSend: audio !== null && !rejected,
+    canRecord: errorCode !== "unclear_limit",
+    canSkip:
+      rejected &&
+      (failedTries >= TRIES_BEFORE_SKIP || errorCode === "unclear_limit"),
     retryInSeconds,
     showOffer: errorCode !== null && OFFER_ERRORS.includes(errorCode),
-    payUrl: payLink(name),
+    payUrl: payLink(),
 
     /** From the landing page, or for a new interview after a result. */
     openDetails: () => {
@@ -124,21 +172,40 @@ export function useInterview() {
       attempt(async () => {
         const started = await api.start({ name, code, consent });
         setInterviewId(started.interviewId);
-        const next = QUESTIONS.findIndex((_, i) => !started.answered.includes(i + 1));
-        await goToQuestion(started.interviewId, next === -1 ? QUESTIONS.length + 1 : next + 1);
+        const next = QUESTIONS.findIndex(
+          (_, i) => !started.answered.includes(i + 1),
+        );
+        if (next === 0) {
+          setStep("mic-check");
+          return;
+        }
+        await goToQuestion(
+          started.interviewId,
+          next === -1 ? QUESTIONS.length + 1 : next + 1,
+        );
       }),
+
+    confirmMic: () => attempt(() => goToQuestion(interviewId, 1)),
 
     /** Also the retry button: the recording is kept until this succeeds. */
     sendAnswer: () =>
       attempt(async () => {
         if (!audio) return;
-        await api.answer(interviewId, question, audio);
+        await api.answer(interviewId, question, audio, level);
         void recordings.remove(interviewId, question);
         setAudio(null);
         await goToQuestion(interviewId, question + 1);
       }),
 
-    retryScoring: () => attempt(() => goToQuestion(interviewId, QUESTIONS.length + 1)),
+    skipQuestion: () =>
+      attempt(async () => {
+        await api.skip(interviewId, question);
+        setAudio(null);
+        await goToQuestion(interviewId, question + 1);
+      }),
+
+    retryScoring: () =>
+      attempt(() => goToQuestion(interviewId, QUESTIONS.length + 1)),
 
     getShareUrl: () => shareLink(result?.total ?? 0, window.location.origin),
     trackShare: () => api.track("shared"),
@@ -147,15 +214,3 @@ export function useInterview() {
 }
 
 export type Interview = ReturnType<typeof useInterview>;
-
-/** The current recording plus a URL to replay it. */
-function useAudio() {
-  const [recording, setRecording] = useState<{ audio: Blob; url: string } | null>(null);
-  const lastUrl = useRef<string | null>(null);
-  const setAudio = useCallback((audio: Blob | null) => {
-    if (lastUrl.current) URL.revokeObjectURL(lastUrl.current);
-    lastUrl.current = audio ? URL.createObjectURL(audio) : null;
-    setRecording(audio && lastUrl.current ? { audio, url: lastUrl.current } : null);
-  }, []);
-  return { audio: recording?.audio ?? null, audioUrl: recording?.url ?? null, setAudio };
-}

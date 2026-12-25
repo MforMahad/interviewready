@@ -38,6 +38,11 @@ create index if not exists interviews_device on public.interviews (device_id);
 create index if not exists interviews_ip on public.interviews (ip_hash, created_at);
 create index if not exists interviews_held on public.interviews (held_until);
 
+-- 'unclear' = ended without a score, so it doesn't use up the free interview.
+alter table public.interviews drop constraint if exists interviews_status_check;
+alter table public.interviews add constraint interviews_status_check
+  check (status in ('started', 'finished', 'unclear'));
+
 -- Transcripts only. Audio is never stored.
 create table if not exists public.answers (
   interview_id uuid not null references public.interviews(id) on delete cascade,
@@ -47,6 +52,9 @@ create table if not exists public.answers (
   created_at timestamptz not null default now(),
   primary key (interview_id, question)
 );
+
+-- An empty transcript means the question was skipped as unclear.
+alter table public.answers add column if not exists unclear_attempts smallint not null default 0;
 
 create table if not exists public.events (
   id bigint generated always as identity primary key,
@@ -220,7 +228,7 @@ begin
       where interview_id = v_interview.id and transcript is not null), '[]'::jsonb));
 end $$;
 
--- Returns: ok | done | busy | expired | not_found
+-- Returns: ok | done | busy | expired | not_found | unclear_limit
 create or replace function public.claim_answer(p_interview uuid, p_device uuid, p_question int)
 returns text
 language plpgsql security definer set search_path = '' as $$
@@ -234,8 +242,9 @@ begin
 
   select * into v_answer from public.answers
     where interview_id = p_interview and question = p_question;
-  if v_interview.status = 'finished' or v_answer.transcript is not null then return 'done'; end if;
+  if v_interview.status <> 'started' or v_answer.transcript is not null then return 'done'; end if;
   if v_interview.held_until <= now() then return 'expired'; end if;
+  if v_answer.unclear_attempts >= 4 then return 'unclear_limit'; end if;
   if v_answer.claimed_at > now() - interval '90 seconds' then return 'busy'; end if;
 
   insert into public.answers (interview_id, question, claimed_at)
@@ -260,8 +269,47 @@ language sql security definer set search_path = '' as $$
     values (p_interview, 'transcribe', p_audio_seconds, p_cost);
 $$;
 
+-- The recording couldn't be used: count the try and its cost, keep no text.
+create or replace function public.mark_unclear(
+  p_interview uuid, p_question int, p_audio_seconds numeric, p_cost numeric
+) returns void
+language sql security definer set search_path = '' as $$
+  update public.answers set claimed_at = null, unclear_attempts = unclear_attempts + 1
+    where interview_id = p_interview and question = p_question;
+  insert into public.ai_usage (interview_id, kind, audio_seconds, cost_usd)
+    values (p_interview, 'transcribe', p_audio_seconds, p_cost);
+$$;
+
+-- Skips an unclear question. A second skip means 4 clear answers are no longer
+-- possible, so the interview ends without a score. Returns: ok | ended | expired | not_found
+create or replace function public.skip_answer(p_interview uuid, p_device uuid, p_question int)
+returns text
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_interview public.interviews;
+begin
+  select * into v_interview from public.interviews
+    where id = p_interview and device_id = p_device for update;
+  if not found then return 'not_found'; end if;
+  if v_interview.status = 'unclear' then return 'ended'; end if;
+  if v_interview.status = 'finished' then return 'ok'; end if;
+  if v_interview.held_until <= now() then return 'expired'; end if;
+
+  insert into public.answers (interview_id, question, transcript)
+    values (p_interview, p_question, '')
+    on conflict (interview_id, question) do update set transcript = '', claimed_at = null
+    where public.answers.transcript is null;
+
+  if (select count(*) from public.answers
+      where interview_id = p_interview and transcript = '') >= 2 then
+    update public.interviews set status = 'unclear' where id = p_interview;
+    return 'ended';
+  end if;
+  return 'ok';
+end $$;
+
 -- Returns state: ok (with answers) | finished (with result) | busy | incomplete
---                | expired | not_found | failed
+--                | expired | not_found | failed | unclear (fewer than 4 clear answers)
 create or replace function public.claim_scoring(p_interview uuid, p_device uuid) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -274,6 +322,8 @@ begin
   if v_interview.status = 'finished' then
     return jsonb_build_object('state', 'finished', 'result', v_interview.result);
   end if;
+
+  if v_interview.status = 'unclear' then return jsonb_build_object('state', 'unclear'); end if;
 
   select jsonb_agg(transcript order by question) into v_answers from public.answers
     where interview_id = p_interview and transcript is not null;
@@ -378,12 +428,12 @@ begin
     select p.oid::regprocedure as sig, p.proname from pg_proc p
     where p.pronamespace = 'public'::regnamespace and p.proname in (
       'pk_day_start', 'ai_committed', 'ai_blocked', 'start_interview', 'claim_answer',
-      'release_answer', 'save_answer', 'claim_scoring', 'release_scoring', 'save_score_usage',
-      'finish_interview', 'track_event', 'issue_code', 'reset_code', 'purge_old_data')
+      'release_answer', 'save_answer', 'mark_unclear', 'skip_answer', 'claim_scoring',
+      'release_scoring', 'save_score_usage', 'finish_interview', 'track_event', 'issue_code', 'reset_code', 'purge_old_data')
   loop
     execute format('revoke execute on function %s from public, anon, authenticated, service_role', f.sig);
     if f.proname in ('start_interview', 'claim_answer', 'release_answer', 'save_answer',
-      'claim_scoring', 'release_scoring', 'save_score_usage', 'finish_interview', 'track_event')
+      'mark_unclear', 'skip_answer', 'claim_scoring', 'release_scoring', 'save_score_usage', 'finish_interview', 'track_event')
     then
       execute format('grant execute on function %s to service_role', f.sig);
     end if;

@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { after, before, beforeEach, test } from "node:test";
-import { SCORING_PROMPT } from "../lib/prompt.ts";
+import { SAFE_BETTER_ANSWERS } from "../lib/facts.ts";
+import { SAFE_TIP } from "../lib/hiring.ts";
+import { buildScoringInput, SCORING_PROMPT } from "../lib/prompt.ts";
 import { QUESTIONS } from "../lib/questions.ts";
 import { parseScorecard, SCORECARD_JSON_SCHEMA } from "../lib/schema.ts";
-import { scoreInterview } from "../lib/score.ts";
+import { onlyRealMistakes, scoreInterview } from "../lib/score.ts";
 import { readFile } from "node:fs/promises";
 
 const card = () => ({
@@ -14,10 +16,10 @@ const card = () => ({
     { said: "I never said this", correct: "x", why_roman_urdu: "Wajah" },
   ],
   weakest_question: 3,
-  better_answer: "My English is good.",
+  better_answer: "I am good at English because [your reason].",
   next_step_roman_urdu: "Rozana practice karein.",
 });
-const answers = ["Hello. I am working, since two years!", "", "", "", ""];
+const answers = ["Hello. I am working, since two years!", "two", "three", "four", "five"];
 
 let replies: { status: number; content: string }[] = [];
 let bodies: { response_format: unknown }[] = [];
@@ -39,7 +41,10 @@ before(async () => {
 });
 after(() => server.close());
 beforeEach(() => { replies = []; bodies = []; });
-const good = () => ({ status: 200, content: JSON.stringify(card()) });
+const reply = (change = {}) => ({ status: 200, content: JSON.stringify({ ...card(), ...change }) });
+const good = () => reply();
+const HR_TIP = "Hamari HR team aap se rabta karegi.";
+const noUsage = async () => {};
 
 test("code adds the total and drops quotes the candidate never said", async () => {
   replies = [good()];
@@ -51,6 +56,15 @@ test("code adds the total and drops quotes the candidate never said", async () =
     type: "json_schema",
     json_schema: { name: "interview_scorecard", strict: true, schema: SCORECARD_JSON_SCHEMA },
   });
+});
+
+test("corrections that only change punctuation or capitals are dropped", () => {
+  const why_roman_urdu = "Comma lagayein.";
+  const spoken = ["I am a verifier and QA checks my calls."];
+  assert.deepEqual(onlyRealMistakes([
+    { said: "I am a verifier and QA checks my calls.", correct: "I am a verifier, and QA checks my calls.", why_roman_urdu },
+    { said: "i am a verifier", correct: "I am a verifier", why_roman_urdu },
+  ], spoken), []);
 });
 
 test("invalid JSON is retried exactly once, and both calls are counted", async () => {
@@ -91,11 +105,61 @@ test("parseScorecard rejects wrong shapes and keeps at most 3 mistakes", () => {
   assert.equal(parse({ mistakes: Array(5).fill(card().mistakes[0]) }).card?.mistakes.length, 3);
 });
 
-test("the prompt and questions match brief.md word for word", async () => {
-  const flat = (s: string) => s.replace(/\s+/g, " ");
+test("a result that sounds like an employer is retried, and a clean retry wins", async () => {
+  replies = [reply({ next_step_roman_urdu: HR_TIP }), good()];
+  const result = await scoreInterview(answers, noUsage);
+  assert.equal(result.next_step_roman_urdu, card().next_step_roman_urdu);
+  assert.equal(bodies.length, 2);
+});
+
+test("two such results keep the scores but get the safe tip", async () => {
+  for (const second of [reply({ next_step_roman_urdu: HR_TIP }), { status: 200, content: "{oops" }, { status: 500, content: "down" }]) {
+    replies = [reply({ next_step_roman_urdu: HR_TIP }), second];
+    bodies = [];
+    const result = await scoreInterview(answers, noUsage);
+    assert.equal(result.next_step_roman_urdu, SAFE_TIP);
+    assert.equal(result.total, 6);
+    assert.equal(bodies.length, 2);
+  }
+});
+
+test("invented facts are retried with a correction, then replaced by blanks", async () => {
+  const invented = { better_answer: "I rate it 8 because I did a course at Punjab College." };
+  replies = [reply(invented), good()];
+  assert.equal((await scoreInterview(answers, noUsage)).better_answer, card().better_answer);
+  const retry = JSON.stringify(bodies[1]);
+  assert.match(retry, /never said: 8, course, punjab, college/);
+  replies = [reply(invented), reply(invented)];
+  const result = await scoreInterview(answers, noUsage);
+  assert.equal(result.better_answer, SAFE_BETTER_ANSWERS[2]);
+  assert.equal(result.total, 6);
+});
+
+test("a skipped question is never sent, and can't be the weakest", async () => {
+  const skipped = [answers[0], "two", "", "four", "five"];
+  const sent = JSON.parse(buildScoringInput(skipped)) as { number: number }[];
+  assert.deepEqual(sent.map((q) => q.number), [1, 2, 4, 5]);
+  replies = [reply({ weakest_question: 3 }), reply({ weakest_question: 4 })];
+  const result = await scoreInterview(skipped, noUsage);
+  assert.equal(result.weakest_question, 4);
+  assert.equal(result.answers_scored, 4);
+});
+
+test("the questions and every prompt rule match brief.md", async () => {
+  const flat = (s: string) => s.replace(/\s+/g, " ").trim();
   const brief = flat(await readFile(new URL("../brief.md", import.meta.url), "utf8"));
   const [rules, format] = SCORING_PROMPT.split("JSON FORMAT");
-  assert.ok(brief.includes(flat(rules).trim()));
-  assert.ok(brief.includes(flat(format).trim()));
+  assert.ok(brief.includes(flat(format)));
+  // Our own additions. This one is needed because a skipped question is left out.
+  const extra = "- If a question number is missing from the input, its recording failed. Ignore that question completely.";
+  assert.ok(flat(rules).includes(extra));
+  const english = "- Write better_answer in simple English, exactly as they could say it.";
+  assert.ok(flat(rules).includes(english));
+  const items = flat(rules).replace(extra, "").replace(english, "").split(/ (?=- )| (?=0 = missing)| (?=Rules:)/).map(flat).filter(Boolean);
+  assert.ok(items.length >= 20);
+  for (const item of items) assert.ok(brief.includes(item), item);
+  for (const term of ["fronter", "closer", "verifier", "One good answer must earn some credit", "ONE practice tip"]) {
+    assert.ok(SCORING_PROMPT.includes(term), term);
+  }
   QUESTIONS.forEach((q, i) => assert.ok(brief.includes(`${i + 1}. ${flat(q)}`), q));
 });

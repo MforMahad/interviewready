@@ -43,11 +43,21 @@ export const api = {
   start: (input: { name: string; code: string; consent: boolean }) =>
     post<{ interviewId: string; answered: number[] }>("/api/start", input),
 
-  answer: (interviewId: string, question: number, audio: Blob) => {
+  answer: (interviewId: string, question: number, audio: Blob, level: number | null) => {
     const form = new FormData();
     form.append("interviewId", interviewId);
     form.append("question", String(question));
     form.append("audio", audio, "answer");
+    if (level !== null) form.append("level", String(level));
+    return post<{ ok: true }>("/api/answer", form);
+  },
+
+  /** Leaves out a question we couldn't hear. */
+  skip: (interviewId: string, question: number) => {
+    const form = new FormData();
+    form.append("interviewId", interviewId);
+    form.append("question", String(question));
+    form.append("skip", "1");
     return post<{ ok: true }>("/api/answer", form);
   },
 

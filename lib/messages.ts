@@ -1,23 +1,33 @@
-/** Every error the app can show, in Roman Urdu. */
+/** Short, plain-English interface errors. */
 export const MESSAGES = {
-  bad_request: "Kuch ghalat ho gaya. Page refresh karke dobara koshish karein.",
-  name_required: "Apna pehla naam likhein.",
-  consent_required: "Aage barhne ke liye ijazat dena zaroori hai.",
-  free_used: "Aap ka free interview ho chuka hai. Mazeed practice ke liye plan lein.",
-  code_invalid: "Yeh access code sahi nahi hai. Dobara check karein.",
-  code_expired: "Aap ke access code ke 30 din poore ho gaye hain.",
-  code_other_device: "Yeh code doosre phone par chal raha hai. WhatsApp par humein batayein.",
-  code_used_today: "Aaj ka interview ho chuka hai. Kal dobara practice karein.",
-  ip_limit: "Is internet connection se aaj bohat interviews ho chuke hain. Kal dobara koshish karein.",
-  quota_today: "Aaj ke interviews poore ho gaye hain. Kal dobara koshish karein.",
-  busy: "Abhi bohat log interview de rahe hain. Thori der baad dobara koshish karein.",
-  expired: "Interview ka waqt khatam ho gaya. Shuru se Start dabayein, aap ke jawab mehfooz hain.",
-  too_large: "Recording bohat bari hai. Dobara record karein.",
-  network: "Internet ka masla hai. Aap ki recording mehfooz hai, dobara koshish karein.",
-  server_error: "Kuch ghalat ho gaya. Thori der baad dobara koshish karein.",
-  mic_denied: "Mic ki ijazat nahi mili. Browser settings mein is site ke liye mic allow karein.",
-  mic_failed: "Mic nahi chal saka. Doosri apps band karke dobara koshish karein.",
-  too_short: "Recording bohat choti hai. Dobara record karein.",
+  bad_request: "Something went wrong. Refresh the page and try again.",
+  name_required: "Enter your first name.",
+  consent_required: "Please give consent to continue.",
+  free_used:
+    "You have used your free interview. Get a plan to keep practising.",
+  code_invalid: "This access code is not valid. Check it and try again.",
+  code_expired: "Your 30-day access code has expired.",
+  code_other_device:
+    "This code is in use on another phone. Contact us by email.",
+  code_used_today: "You have done today's interview. Try again tomorrow.",
+  ip_limit:
+    "This internet connection has reached today's interview limit. Try again tomorrow.",
+  quota_today: "Today's interviews are full. Try again tomorrow.",
+  busy: "We are busy right now. Please try again shortly.",
+  expired:
+    "Your interview has timed out. Start again to continue with your saved answers.",
+  too_large: "This recording is too large. Please record again.",
+  network: "Connection problem. Your recording is safe. Try uploading again.",
+  server_error: "Something went wrong. Please try again shortly.",
+  mic_denied:
+    "Microphone access is blocked. Allow it for this site in your browser settings.",
+  mic_failed: "The microphone could not start. Close other apps and try again.",
+  too_short: "This recording is too short. Please record again.",
+  unclear: "We couldn't hear you clearly. Please record again.",
+  not_english: "Please answer in English. Record your answer again.",
+  unclear_limit:
+    "We still couldn't hear you clearly. Skip this question to continue.",
+  too_unclear: "Fewer than 4 answers were clear, so there is no score.",
 } as const;
 
 export type ErrorCode = keyof typeof MESSAGES;
@@ -26,6 +36,6 @@ export const isErrorCode = (value: unknown): value is ErrorCode =>
   typeof value === "string" && value in MESSAGES;
 
 export const CONSENT_TEXT =
-  "Main ijazat deta/deti hoon ke meri recording aur jawab ka text AI processing ke liye Groq (USA) ko bheja jaye. " +
-  "Audio save nahi hoti. Jawab ka text 30 din baad delete ho jata hai. " +
-  "Groq aam tor par data save nahi karta, lekin technical masle ya abuse ki jaanch ke liye 30 din tak rakh sakta hai.";
+  "I agree that my recording and the text of my answers will be sent to Groq (USA) for AI processing. " +
+  "Audio is not stored. The text of my answers is deleted after 30 days. " +
+  "Groq usually does not store data, but may keep it for up to 30 days to investigate technical issues or abuse.";

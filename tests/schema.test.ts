@@ -149,6 +149,71 @@ test("answers: wrong device, double upload and retry after failure", async () =>
   assert.equal(await claim(interviewId, device, 1), "done");
 });
 
+test("an unclear upload costs quota, stores no text, and is limited to 4 tries", async () => {
+  const device = randomUUID();
+  const { interviewId } = await start(device);
+  for (let i = 0; i < 4; i++) {
+    assert.equal(await claim(interviewId, device, 1), "ok");
+    await pg.query("select mark_unclear($1, 1, 12, 0.001)", [interviewId]);
+  }
+  assert.equal(await claim(interviewId, device, 1), "unclear_limit");
+  assert.equal(Number(await one("select count(*) from ai_usage")), 4);
+  assert.equal(await one("select transcript from answers"), null);
+  assert.deepEqual((await start(device)).answered, []);
+});
+
+const skip = (id: string, device: string, q: number) =>
+  one<string>("select skip_answer($1, $2, $3)", [id, device, q]);
+
+test("four clear answers and one skip can still be scored", async () => {
+  const device = randomUUID();
+  const { interviewId } = await start(device);
+  assert.equal(await skip(interviewId, randomUUID(), 1), "not_found");
+  for (let q = 1; q <= 4; q++) await answer(interviewId, device, q);
+  assert.equal(await skip(interviewId, device, 4), "ok", "never erases a clear answer");
+  assert.equal(await skip(interviewId, device, 5), "ok");
+  assert.equal(await skip(interviewId, device, 5), "ok", "repeating a skip is harmless");
+  const scoring = await one<{ state: string; answers: string[] }>("select claim_scoring($1, $2)", [interviewId, device]);
+  assert.equal(scoring.state, "ok");
+  assert.deepEqual(scoring.answers, ["answer 1", "answer 2", "answer 3", "answer 4", ""]);
+});
+
+test("under four clear answers: no score, and the free interview is kept", async () => {
+  const device = randomUUID();
+  const { interviewId } = await start(device);
+  for (let q = 1; q <= 3; q++) await answer(interviewId, device, q);
+  assert.equal(await skip(interviewId, device, 4), "ok");
+  assert.equal(await skip(interviewId, device, 5), "ended");
+  assert.equal((await one<{ state: string }>("select claim_scoring($1, $2)", [interviewId, device])).state, "unclear");
+  await pg.query("select finish_interview($1, 7, '{}')", [interviewId]);
+  assert.equal(await one("select status from interviews"), "unclear", "can't be finished later");
+  assert.deepEqual((await pg.query("select type from events")).rows, [{ type: "started" }]);
+  const again = await start(device);
+  assert.ok(again.interviewId && again.interviewId !== interviewId);
+  assert.deepEqual(again.answered, []);
+});
+
+test("an unclear interview doesn't use up a paid day either", async () => {
+  const [device, code] = [randomUUID(), await issue()];
+  const { interviewId } = await start(device, { code });
+  await skip(interviewId, device, 1);
+  assert.equal(await skip(interviewId, device, 2), "ended");
+  assert.ok((await start(device, { code })).interviewId);
+});
+
+test("the new schema upgrades a database made with the first version", async () => {
+  const old = new PGlite();
+  await old.exec("create role anon; create role authenticated; create role service_role;");
+  const { execFileSync } = await import("node:child_process");
+  const first = execFileSync("git", ["show", "c9a8f71:supabase/schema.sql"], { encoding: "utf8" });
+  await old.exec(first);
+  await old.exec("insert into interviews (device_id, name, held_until) values (gen_random_uuid(), 'Old', now())");
+  await old.exec(schema);
+  await old.exec("update interviews set status = 'unclear'");
+  assert.equal((await old.query("select unclear_attempts from answers")).rows.length, 0);
+  await old.close();
+});
+
 test("scoring: needs all answers, runs once, then returns the saved result", async () => {
   const device = randomUUID();
   const { interviewId } = await start(device);
@@ -157,8 +222,8 @@ test("scoring: needs all answers, runs once, then returns the saved result", asy
   for (let q = 1; q <= 4; q++) await answer(interviewId, device, q);
   assert.equal((await scoring()).state, "incomplete");
   await pg.query("select claim_answer($1, $2, 5)", [interviewId, device]);
-  await pg.query("select save_answer($1, 5, '', 10, 0)", [interviewId]); // silence still counts
-  assert.deepEqual((await scoring()).answers, ["answer 1", "answer 2", "answer 3", "answer 4", ""]);
+  await pg.query("select save_answer($1, 5, 'answer 5', 10, 0)", [interviewId]);
+  assert.deepEqual((await scoring()).answers, ["answer 1", "answer 2", "answer 3", "answer 4", "answer 5"]);
   assert.equal((await scoring()).state, "busy");
   await pg.query("select finish_interview($1, 7, '{\"total\":7}')", [interviewId]);
   await pg.query("select finish_interview($1, 1, '{\"total\":1}')", [interviewId]);

@@ -46,3 +46,6 @@ next-env.d.ts
 # test recordings are people's voices: never commit
 /test-audio/*
 !/test-audio/.gitkeep
+
+# generated screenshots (scripts/ui-check.mjs)
+/artifacts/

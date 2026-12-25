@@ -19,6 +19,8 @@ export async function POST(request: Request) {
         return fail("busy", 409, 5);
       case "expired":
         return fail("expired", 410);
+      case "unclear":
+        return fail("too_unclear", 422);
       case "failed":
         return fail("server_error", 500);
       case "ok":

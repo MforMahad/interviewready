@@ -6,13 +6,13 @@ export function OpenInBrowser({ platform }: { platform: Platform }) {
   const { field, copied, copy } = useCopyLink();
   const browser = platform === "ios" ? "Safari" : "Chrome";
   return (
-    <section className="space-y-4 rounded-lg border border-gray-300 p-4">
+    <section className="browser-panel space-y-4">
       <h2 className="text-lg font-bold">Open in {browser}</h2>
-      <p>Is browser mein mic nahi chalta. Interview ke liye yeh karein:</p>
+      <p>The microphone is not supported here. To start your interview:</p>
       <ol className="list-decimal space-y-1 pl-5">
-        <li>Neeche &quot;Copy link&quot; dabayein.</li>
-        <li>{browser} kholein.</li>
-        <li>Link paste karke page kholein.</li>
+        <li>Tap &quot;Copy link&quot; below.</li>
+        <li>Open {browser}.</li>
+        <li>Paste the link and open it.</li>
       </ol>
       <input
         ref={field}
@@ -21,7 +21,7 @@ export function OpenInBrowser({ platform }: { platform: Platform }) {
         className="w-full rounded-lg border border-gray-300 p-3"
         value={window.location.origin}
       />
-      <Button onClick={copy}>{copied ? "Link copy ho gaya" : "Copy link"}</Button>
+      <Button onClick={copy}>{copied ? "Link copied" : "Copy link"}</Button>
     </section>
   );
 }

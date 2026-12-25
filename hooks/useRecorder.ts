@@ -3,14 +3,20 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { pickMimeType } from "@/lib/browser";
 import type { ErrorCode } from "@/lib/messages";
+import { createMeter } from "@/lib/meter";
 
 const MIN_MS = 1000;
 
-/** Microphone only: start, stop, timer. Hands the finished audio to onRecorded. */
-export function useRecorder(maxSeconds: number, onRecorded: (audio: Blob) => void) {
+/** Microphone only: start, stop, timer, volume. Hands the finished audio to onRecorded. */
+export function useRecorder(
+  maxSeconds: number,
+  onRecorded: (audio: Blob, level: number | null) => void,
+) {
   const [status, setStatus] = useState<"idle" | "starting" | "recording">("idle");
   const [secondsLeft, setSecondsLeft] = useState(maxSeconds);
   const [error, setError] = useState<ErrorCode | null>(null);
+  /** Live audio for the waveform while recording. */
+  const [analyser, setAnalyser] = useState<AnalyserNode | null>(null);
   const recorder = useRef<MediaRecorder | null>(null);
   const starting = useRef(false);
   const unmounted = useRef(false);
@@ -34,15 +40,19 @@ export function useRecorder(maxSeconds: number, onRecorded: (audio: Blob) => voi
     setStatus("starting");
 
     let stream: MediaStream | undefined;
+    let meter: ReturnType<typeof createMeter> | undefined;
     try {
+      meter = createMeter();
       stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true },
       });
       if (unmounted.current) {
+        meter.stop();
         stream.getTracks().forEach((track) => track.stop());
         return;
       }
       const mic = stream;
+      const volume = meter;
       const media = new MediaRecorder(mic, {
         mimeType: pickMimeType(navigator.userAgent, (t) => MediaRecorder.isTypeSupported(t)),
         audioBitsPerSecond: 32_000,
@@ -61,20 +71,24 @@ export function useRecorder(maxSeconds: number, onRecorded: (audio: Blob) => voi
       // Also fires if a phone call or another app takes the mic away.
       media.onstop = () => {
         clearInterval(timer);
+        const level = volume.stop();
         mic.getTracks().forEach((track) => track.stop());
         recorder.current = null;
         if (unmounted.current) return;
+        setAnalyser(null);
         setStatus("idle");
         const audio = new Blob(chunks, { type: media.mimeType || chunks[0]?.type });
         if (audio.size === 0 || Date.now() - startedAt < MIN_MS) setError("too_short");
-        else onRecorded(audio);
+        else onRecorded(audio, level);
       };
 
       recorder.current = media;
       media.start();
+      setAnalyser(volume.attach(mic));
       setSecondsLeft(maxSeconds);
       setStatus("recording");
     } catch (cause) {
+      meter?.stop();
       stream?.getTracks().forEach((track) => track.stop());
       recorder.current = null;
       setStatus("idle");
@@ -85,5 +99,5 @@ export function useRecorder(maxSeconds: number, onRecorded: (audio: Blob) => voi
     }
   }, [maxSeconds, onRecorded, stop]);
 
-  return { status, secondsLeft, error, start, stop };
+  return { status, secondsLeft, error, analyser, start, stop };
 }

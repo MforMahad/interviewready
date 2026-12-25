@@ -23,8 +23,8 @@ const ok: Reply = {
     language: "urdu",
     duration: 12,
     segments: [
-      { avg_logprob: -0.2, no_speech_prob: 0.1 },
-      { avg_logprob: -0.4, no_speech_prob: 0.3 },
+      { avg_logprob: -0.2, no_speech_prob: 0, start: 0, end: 9 },
+      { avg_logprob: -0.6, no_speech_prob: 0.8, start: 9, end: 12 },
     ],
   },
 };
@@ -55,12 +55,23 @@ test("sends the file and model, and returns a clean transcript", async () => {
   const result = await go();
   assert.equal(result.text, "Mera naam Ali hai");
   assert.ok(Math.abs(result.avgLogprob! + 0.3) < 1e-9);
-  assert.equal(result.noSpeechProb, 0.3);
+  assert.ok(Math.abs(result.noSpeechProb! - 0.2) < 1e-9, "weighted by length");
   assert.equal(requests[0].url, "/audio/transcriptions");
   assert.equal(requests[0].auth, "Bearer test-key");
   assert.match(requests[0].body, /filename="answer\.mp4"/);
   assert.match(requests[0].body, /whisper-large-v3/);
-  assert.doesNotMatch(requests[0].body, /name="language"/);
+  assert.match(requests[0].body, /name="language"\r\n\r\nen\r\n/, "English by default");
+});
+
+test("the language comes from env, and blank means auto-detect", async () => {
+  replies = [ok, ok];
+  process.env.AI_TRANSCRIBE_LANGUAGE = "ur";
+  await go();
+  process.env.AI_TRANSCRIBE_LANGUAGE = "";
+  await go();
+  delete process.env.AI_TRANSCRIBE_LANGUAGE;
+  assert.match(requests[0].body, /name="language"\r\n\r\nur\r\n/);
+  assert.doesNotMatch(requests[1].body, /name="language"/);
 });
 
 test("waits for a short retry-after, then resends the same audio", async () => {

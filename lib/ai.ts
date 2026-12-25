@@ -40,7 +40,7 @@ export type Transcript = {
   durationSeconds: number | null;
   /** Closer to 0 is more confident. Null if the provider omits it. */
   avgLogprob: number | null;
-  /** Highest value across segments. Near 1 suggests silence or noise. */
+  /** Near 1 suggests silence or noise. Null if the provider omits it. */
   noSpeechProb: number | null;
 };
 
@@ -55,7 +55,7 @@ export async function transcribe(input: {
   maxWaitSeconds?: number;
 }): Promise<Transcript> {
   const model = input.model ?? requireEnv("AI_TRANSCRIBE_MODEL");
-  const language = input.language ?? process.env.AI_TRANSCRIBE_LANGUAGE ?? "";
+  const language = input.language ?? process.env.AI_TRANSCRIBE_LANGUAGE ?? "en";
 
   const form = new FormData();
   form.append("file", input.audio, input.filename);
@@ -73,7 +73,7 @@ export async function transcribe(input: {
     text?: unknown;
     language?: string;
     duration?: number;
-    segments?: { avg_logprob: number; no_speech_prob: number }[];
+    segments?: Segment[];
   };
   if (typeof data.text !== "string") {
     throw new AiError("Transcription response had no text", 502);
@@ -85,13 +85,24 @@ export async function transcribe(input: {
     model,
     language: data.language ?? null,
     durationSeconds: data.duration ?? null,
-    avgLogprob: segments.length
-      ? segments.reduce((sum, s) => sum + s.avg_logprob, 0) / segments.length
-      : null,
-    noSpeechProb: segments.length
-      ? Math.max(...segments.map((s) => s.no_speech_prob))
-      : null,
+    avgLogprob: average(segments, (s) => s.avg_logprob),
+    noSpeechProb: average(segments, (s) => s.no_speech_prob),
   };
+}
+
+type Segment = {
+  avg_logprob: number;
+  no_speech_prob: number;
+  start?: number;
+  end?: number;
+};
+
+/** Weighted by length, so one short pause can't condemn a good answer. */
+function average(segments: Segment[], value: (s: Segment) => number): number | null {
+  if (!segments.length) return null;
+  const weight = (s: Segment) => Math.max((s.end ?? 1) - (s.start ?? 0), 0.1);
+  const total = segments.reduce((sum, s) => sum + weight(s), 0);
+  return segments.reduce((sum, s) => sum + value(s) * weight(s), 0) / total;
 }
 
 export type TokenUsage = { inputTokens: number; outputTokens: number };
